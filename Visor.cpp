@@ -4,6 +4,7 @@
 #include <Adafruit_SSD1306.h>
 #include <WiFi.h>
 #include <stdarg.h>
+#include <time.h>
 #include "Visor.h"
 
 namespace visor {
@@ -13,6 +14,7 @@ constexpr int LARGURA = 128, ALTURA = 32;
 constexpr int COLUNAS = LARGURA / 6;
 constexpr uint32_t TEMPO_RESULTADO_MS = 5000;
 constexpr uint32_t INTERVALO_SINAL_MS = 1000;
+constexpr time_t INICIO_2024 = 1704067200;  // Descarta a hora inicial do ESP32 sem sincronizacao.
 Adafruit_SSD1306 oled(LARGURA, ALTURA, &Wire, -1);
 
 // Uma unica tela pendente. Os callbacks do Wi-Fi nunca acessam o barramento.
@@ -24,10 +26,12 @@ struct Tela {
 };
 QueueHandle_t pendente = nullptr;
 Tela atual{};
+Tela acessoWeb{};
 uint32_t ultimaAtualizacao = 0;
 uint32_t exibidaDesde = 0, ultimaLeitura = 0;
 bool conectado = false;
 int sinal = 0;
+time_t segundoExibido = 0;
 
 bool detectar(uint8_t endereco) {
   Wire.beginTransmission(endereco);
@@ -48,12 +52,14 @@ void centralizar(const char *linha, int y) {
 }
 
 void desenhar() {
-  const bool espera = atual.modo == Modo::Espera;
+  const bool web = acessoWeb.titulo[0] && (atual.modo == Modo::Espera || atual.modo == Modo::Pareamento);
+  const Tela &tela = web ? acessoWeb : atual;
+  const bool espera = tela.modo == Modo::Espera;
   oled.clearDisplay();
   oled.fillRect(0, 0, LARGURA, 8, SSD1306_WHITE);
   oled.setTextColor(SSD1306_BLACK);
   oled.setCursor(1, 0);
-  oled.print(espera ? "RF 433 MHz" : atual.titulo);
+  oled.print(espera ? "RF 433 MHz" : tela.titulo);
   oled.setCursor(87, 0);
   oled.print(conectado ? "WiFi" : "WiFi -");
   if (conectado) {
@@ -66,17 +72,18 @@ void desenhar() {
   oled.setTextColor(SSD1306_WHITE);
   if (espera) {
     centralizar("Aguardando Comando.", 11);
-    char leitura[22];
-    if (conectado && sinal < 0) {
-      snprintf(leitura, sizeof(leitura), "Sinal %d dBm", sinal);
-      centralizar(leitura, 23);
+    char dataHora[COLUNAS + 1];
+    struct tm local{};
+    if (segundoExibido && localtime_r(&segundoExibido, &local) &&
+        strftime(dataHora, sizeof(dataHora), "%d/%m/%Y %H:%M:%S", &local)) {
+      centralizar(dataHora, 23);
     } else {
-      centralizar(conectado ? "Medindo sinal..." : "WiFi desconectado", 23);
+      centralizar(conectado ? "Sincronizando NTP..." : "Aguardando WiFi...", 23);
     }
     oled.display();
     return;
   }
-  const char *p = atual.texto;
+  const char *p = tela.texto;
   for (int y = 8; y < ALTURA && *p; y += 8) {
     oled.setCursor(1, y);
     int x = 0;
@@ -127,6 +134,16 @@ void aguardar() {
   xQueueOverwrite(pendente, &espera);
 }
 
+void acesso(const char *rede, const char *senha) {
+  acessoWeb = Tela{};
+  if (rede) {
+    acessoWeb.modo = Modo::Fixa;
+    strcpy(acessoWeb.titulo, "Configurar");
+    snprintf(acessoWeb.texto, sizeof(acessoWeb.texto), "Rede %s\nSenha %s\nhttp://192.168.4.1", rede, senha);
+  }
+  if (pendente && atual.modo != Modo::Fixa) aguardar();
+}
+
 void pareamento(const char *servico) {
   if (!pendente) return;
   Tela tela{"RainMaker BLE", "", Modo::Pareamento};
@@ -169,13 +186,12 @@ void atualizar() {
   if (!pendente || agora - ultimaAtualizacao < 100) return;
   ultimaAtualizacao = agora;
   bool mudou = xQueueReceive(pendente, &atual, 0) == pdTRUE;
-  // Apenas uma mensagem nova reinicia o prazo, nunca uma leitura de sinal.
+  // Apenas uma mensagem nova reinicia o prazo.
   if (mudou) exibidaDesde = agora;
   const bool wifi = WiFi.status() == WL_CONNECTED;
   if (wifi != conectado || (wifi && agora - ultimaLeitura >= INTERVALO_SINAL_MS)) {
     const int leitura = wifi ? WiFi.RSSI() : 0;
-    mudou = mudou || wifi != conectado || barras(leitura) != barras(sinal) ||
-            (atual.modo == Modo::Espera && leitura != sinal);
+    mudou = mudou || wifi != conectado || barras(leitura) != barras(sinal);
     conectado = wifi;
     sinal = leitura;
     ultimaLeitura = agora;
@@ -184,6 +200,12 @@ void atualizar() {
       (atual.modo == Modo::Pareamento && conectado)) {
     atual = Tela{};
     mudou = true;
+  }
+  if (atual.modo == Modo::Espera && !acessoWeb.titulo[0]) {
+    const time_t utc = time(nullptr);
+    const time_t segundo = utc >= INICIO_2024 ? utc : 0;
+    mudou = mudou || segundo != segundoExibido;
+    segundoExibido = segundo;
   }
   if (mudou) desenhar();
 }

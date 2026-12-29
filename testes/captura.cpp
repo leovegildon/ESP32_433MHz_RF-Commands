@@ -4,9 +4,30 @@
 #include "../Controles.h"
 #include "../Funcoes.h"
 #include "../Historico.h"
+#include "../Configuracao.h"
 #include "../Pulsos.h"
 
 using namespace rf;
+
+static void testarConfiguracao() {
+  painel::Botao boot;
+  assert(!boot.atualizar(true, 10));
+  assert(!boot.atualizar(true, 3009));
+  assert(boot.atualizar(true, 3010));
+  assert(!boot.atualizar(true, 6100));
+  assert(!boot.atualizar(false, 6110));
+  assert(!boot.atualizar(true, 6120));  // Rebote.
+  assert(!boot.atualizar(false, 6200));
+  assert(!boot.atualizar(true, 6300));
+  assert(!boot.atualizar(false, 6400));  // Toque curto.
+  assert(!boot.atualizar(true, 0xfffffff0U));
+  assert(boot.atualizar(true, 2984));  // Rollover em millis().
+  assert(!strcmp(painel::hostNtp("ntp://br.pool.ntp.org"), painel::NTP_PADRAO));
+  assert(painel::hostNtp("192.168.0.5") && painel::hostNtp("ntp-1.casa"));
+  for (const char *s : {"", "ntp://", "http://servidor", "ntp://host:123", "a..b",
+                       "host /", "-host.ntp", "a-.b", "1.2.3.256", "1.2.3", "1.02.3.4"})
+    assert(!painel::hostNtp(s));
+}
 
 static void testarHistorico() {
   Historico h;
@@ -345,6 +366,7 @@ static void testarAmostraReal() {
 }
 
 int main() {
+  testarConfiguracao();
   testarHistorico();
   testarRetomadaPorDirecao();
   testarFuncoes();

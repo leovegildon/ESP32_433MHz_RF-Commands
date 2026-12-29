@@ -7,6 +7,7 @@
 #include "Historico.h"
 #include "Nuvem.h"
 #include "Visor.h"
+#include "Painel.h"
 
 constexpr int RX_PIN = 27;
 constexpr gpio_num_t TX_PIN = GPIO_NUM_26;
@@ -89,6 +90,7 @@ void iniciarCaptura(rf::Tecla tecla) {
   bordas = 0;
   inicio = millis();
   escutar();
+  painel::inicioCaptura(tecla);
   if (monitorando) {
     visor::mensagem("Monitor RX", "Aguardando sinal\nSem gravacao\nSair: cancelar");
     Serial.println("Monitor RX ativo. Sem gravacao. Use cancelar para sair.");
@@ -103,6 +105,7 @@ void iniciarCaptura(rf::Tecla tecla) {
 }
 
 void pararCaptura() {
+  if (monitorando || aprendendo.controle) painel::fimCaptura("Captura cancelada.");
   if (escutando) detachInterrupt(digitalPinToInterrupt(RX_PIN));
   escutando = false;
   aprendendo = {};
@@ -146,6 +149,7 @@ void mostrarDiagnostico(const rf::Diagnostico &d) {
 }
 
 void informarRecepcao() {
+  painel::atividade(bordas, captura.candidatos, pulsosDetectados != 0);
   const char *situacao = pulsosDetectados ? "Padrao repetido" :
       diagnostico.compativeis ? "Quadro compativel" : bordas ? "Sem repeticao" : "Sem atividade";
   visor::mensagem("Monitor RX", "Bordas %lu\nCandidatos %lu\n%s", (unsigned long)bordas,
@@ -236,6 +240,7 @@ void processarCaptura() {
     visor::mensagem("Tempo esgotado", "%-13s Tec. %d\nCandidatos %lu\nNada gravado",
                     aprendendo.nome(), aprendendo.numero, (unsigned long)captura.candidatos);
     pararCaptura();
+    painel::fimCaptura("Tempo esgotado. Nenhuma alteração.");
     Serial.printf("Tempo esgotado. %lu bordas, %lu quadros candidatos. Nada gravado.\n",
                   (unsigned long)bordas, (unsigned long)captura.candidatos);
     if (trecho.tamanho > amostra.tamanho) amostra = trecho;
@@ -265,6 +270,8 @@ void processarCaptura() {
     const size_t bytes = q.tamanho * sizeof(uint16_t);
     if (memoria.putBytes(chave(tecla).c_str(), q.us, bytes) == bytes) {
       catalogo.registrar(tecla, q);
+      painel::gravada(tecla);
+      painel::fimCaptura("Tecla gravada.");
       catalogo.reconhecer(q, millis());  // Ignora a tecla ainda pressionada.
       visor::mensagem("Tecla gravada", "%-13s Tec. %d\n%s\n%u pulsos", tecla.nome(),
                       tecla.numero, rf::nomeTecla(tecla.numero), q.tamanho);
@@ -272,6 +279,7 @@ void processarCaptura() {
                     tecla.nome(), tecla.numero, q.tamanho);
       if (q.duplo()) Serial.println("Dois quadros de 66 pulsos. Finais preservados.");
     } else {
+      painel::fimCaptura("Falha ao gravar a tecla.");
       Serial.println("Falha ao gravar na memoria.");
       visor::mensagem("Erro", "Falha na gravacao\n%-13s Tec. %d", tecla.nome(), tecla.numero);
     }
@@ -475,6 +483,7 @@ void setup() {
     return;
   }
   pronto = true;
+  painel::iniciar(memoria);
   ajuda();
   if (memoria.isKey("estados")) {
     Serial.println(rf::restaurarEstados(memoria.getUInt("estados"), estados)
@@ -486,7 +495,10 @@ void setup() {
   for (int c = 1; c <= rf::CONTROLES; ++c) {
     for (int t = 1; t <= rf::TECLAS; ++t) {
       const rf::Tecla tecla{c, t};
-      if (carregar(tecla, q)) catalogo.registrar(tecla, q);
+      if (carregar(tecla, q)) {
+        catalogo.registrar(tecla, q);
+        painel::gravada(tecla);
+      }
     }
   }
   visor::aguardar();
@@ -512,6 +524,8 @@ void loop() {
     }
     if (!escutando) escutar();
     processarCaptura();
+    if (aprendendo.controle) painel::atividade(bordas, captura.candidatos, false);
+    painel::atualizar();
     processarNuvem();
     imprimirProximoRegistro();
     salvarEstimativas();

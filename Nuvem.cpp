@@ -1,10 +1,14 @@
 #include <Arduino.h>
 #include <RMaker.h>
+#include <esp_rmaker_mqtt.h>
+#include <esp_rmaker_user_mapping.h>
 #include <WiFi.h>
 #include <WiFiProv.h>
 #include <esp_partition.h>
 #include <qrcode.h>
+#include <time.h>
 #include "Nuvem.h"
+#include "Configuracao.h"
 #include "Visor.h"
 
 namespace nuvem {
@@ -19,6 +23,7 @@ bool iniciado = false;
 volatile bool pareando = false;
 char servico[20], codigo[17];
 constexpr wifi_prov_security_t segurancaBLE = WIFI_PROV_SECURITY_1;
+constexpr const char *FUSO_HORARIO = "BRT3";  // Salvador, UTC-3 no formato POSIX.
 
 // A tarefa MQTT apenas enfileira. Serial, RX, memoria e TX ficam no loop.
 esp_err_t receber(const esp_rmaker_device_t *, const esp_rmaker_param_t *param,
@@ -99,9 +104,7 @@ void evento(arduino_event_t *ev) {
       wifi_prov_mgr_stop_provisioning();
       break;
     case ARDUINO_EVENT_PROV_END: pareando = false; break;
-    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
-      Serial.println("Wi-Fi conectado.");
-      break;
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP: Serial.println("Wi-Fi conectado."); break;
     default: break;
   }
 }
@@ -113,6 +116,7 @@ bool iniciar(const rf::Estado *estados) {
     return false;
   }
   pedidos = xQueueCreate(12, sizeof(rf::Pedido));
+  RMaker.setTimeSync(false);  // O loop configura o SNTP sem atrasar a nuvem.
   Node no = RMaker.initNode("Ventiladores RF");
   if (!pedidos || !no.getNodeHandle()) return false;
   for (int i = 0; i < rf::CONTROLES; ++i) {
@@ -129,6 +133,43 @@ bool iniciar(const rf::Estado *estados) {
                           segurancaBLE, codigo, servico);
   iniciado = true;
   return true;
+}
+
+bool emPareamento() { return pareando; }
+
+void encerrarPareamento() {
+  if (pareando) wifi_prov_mgr_stop_provisioning();
+}
+
+bool conectada() {
+  return iniciado && esp_rmaker_is_mqtt_connected();
+}
+
+const char *vinculo() {
+  if (!iniciado) return "Indisponível";
+  if (pareando) return "Pareamento BLE";
+  switch (esp_rmaker_user_node_mapping_get_state()) {
+    case ESP_RMAKER_USER_MAPPING_DONE: return "Vinculado";
+    case ESP_RMAKER_USER_MAPPING_STARTED:
+    case ESP_RMAKER_USER_MAPPING_REQ_SENT: return "Em andamento";
+    default: return "Não confirmado";
+  }
+}
+
+void atualizarRelogio(const char *servidor) {
+  // O SNTP guarda o ponteiro. So alteramos o buffer que nao esta em uso.
+  static char hosts[2][painel::MAX_NTP + 1]{};
+  static int ativo = 0;
+  static bool online = false;
+  if (WiFi.status() != WL_CONNECTED) {
+    online = false;
+  } else if (!online || strcmp(hosts[ativo], servidor)) {
+    ativo ^= 1;
+    strcpy(hosts[ativo], servidor);
+    configTzTime(FUSO_HORARIO, hosts[ativo], "pool.ntp.org");
+    online = true;
+    Serial.printf("Sincronizando relogio via NTP com %s.\n", servidor);
+  }
 }
 
 void mostrarQR() {

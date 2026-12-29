@@ -4,6 +4,76 @@ O ESP32 Dev Module aprende os tempos dos pulsos recebidos pelo módulo RX e os r
 
 O firmware foi desenvolvido para controles de **código fixo, com modulação ASK/OOK**, que repetem o comando ao segurar o botão. O aprendizado e a retransmissão da luz funcionaram em um ventilador com a versão inicial. A integração com RainMaker e Alexa ainda precisa ser validada nos aparelhos.
 
+## Painel de configuração
+
+O painel permite cadastrar as 33 teclas, verificar o receptor de 433 MHz, trocar a rede Wi-Fi, ajustar o servidor de horário e consultar o RainMaker. O ESP32 hospeda a página completa, que funciona no navegador do celular ou do computador mesmo sem internet.
+
+![Visão geral do painel no computador com as teclas da Sala, a rede Wi-Fi, o relógio e o RainMaker](docs/painel/computador.png)
+
+[Ver a página completa no celular](docs/painel/celular.png) · [Consultar os detalhes técnicos](#detalhes-técnicos-do-painel)
+
+As capturas mostram a página de [Pagina.h](Pagina.h) renderizada no navegador com respostas simuladas do módulo. Os nomes de redes, endereços, horários e estados exibidos são exemplos.
+
+### Como acessar
+
+1. Aguarde o ESP32 terminar de iniciar. Segure **BOOT (GPIO 0) por 3 segundos** e solte. Pressione com o módulo já ligado, fora do aprendizado e do monitor RX.
+2. No celular ou computador, conecte-se à rede **RF433-XXXX**. O OLED e o Monitor Serial a 115200 baud mostram o nome e uma senha temporária nova a cada abertura. Permaneça nessa rede mesmo que o celular avise que ela não tem internet.
+3. Abra [http://192.168.4.1](http://192.168.4.1) no navegador. Use esse endereço mesmo que o cartão **Wi-Fi** mostre outro IP. O IP do cartão é o que o roteador atribuiu ao ESP32 na rede doméstica.
+4. Toque em **Encerrar** ou segure BOOT por mais 3 segundos. O contador no topo mostra o tempo restante. A rede e o servidor são desativados **10 minutos após a abertura**, mesmo com a página em uso. Ao encerrar, o módulo cancela qualquer captura iniciada pelo painel.
+
+> **Primeiro vínculo com o RainMaker.** Se deseja usar a Alexa, conclua o pareamento Bluetooth pelo aplicativo antes de trocar o Wi-Fi pelo painel. Salvar o Wi-Fi durante o pareamento exige confirmação e encerra o BLE. Para voltar ao provisionamento, use `wifi reset` no Monitor Serial. Isso remove a configuração Wi-Fi e reinicia o módulo.
+
+### Aprender teclas e verificar o RX
+
+Escolha **Contr. Sala**, **Contr. Quarto** ou **Contr. Davi**. Os pontos verdes indicam teclas gravadas. Selecione a função, confirme a substituição se já estiver gravada e segure a tecla correspondente no controle físico até aparecer **Tecla gravada**. O prazo é de 10 segundos. Se cancelar ou faltar uma repetição válida, a gravação anterior permanece. A tecla física pode acionar o aparelho durante o aprendizado.
+
+| Aprendizado da velocidade 2 no Quarto | Monitor RX com repetição detectada |
+| --- | --- |
+| ![A tecla 06 está selecionada e o receptor detectou um quadro candidato](docs/painel/aprendizado.png) | ![Monitor RX com 2.239 bordas, cinco candidatos e padrão repetido](docs/painel/monitor-rx.png) |
+
+O **Monitor RX** permite verificar a recepção sem gravar teclas. Bordas indicam atividade elétrica e podem incluir ruído. **Padrão repetido** indica que o receptor encontrou quadros compatíveis entre si. Use **Cancelar captura** para sair. O painel e o Monitor Serial compartilham uma captura por vez. Para cancelar uma captura iniciada no Serial, envie `cancelar` nele. Durante o monitoramento ou o aprendizado, os pedidos do RainMaker são recusados.
+
+### Wi-Fi, horário e nuvem
+
+| Busca de redes Wi-Fi | Relógio e conexão com o RainMaker |
+| --- | --- |
+| ![Redes próximas com sinal, canal, proteção e campos para conexão](docs/painel/wifi.png) | ![Relógio em UTC−3 e formulário para salvar o servidor NTP](docs/painel/ntp.png)<br>![Vínculo da conta e estado da conexão MQTT com o RainMaker](docs/painel/rainmaker.png) |
+
+- **Wi-Fi** — Toque em **Buscar redes** para consultar até 16 redes de 2,4 GHz com sinal, canal e proteção. Selecione uma delas ou digite o SSID de uma rede oculta. Informe a senha de 8 a 63 bytes ou marque **Rede aberta**. Em **Testar e salvar rede**, o ESP32 tenta obter um IP por até 20 segundos antes de salvar. Se falhar, retoma a configuração anterior. Ao mudar o canal do rádio, o celular pode precisar voltar à rede RF433. A senha do roteador não é devolvida pela página.
+- **Relógio NTP** — Digite um host como `br.pool.ntp.org`, um endereço IPv4 ou `ntp://servidor`. O módulo salva o nome na memória NVS e inicia a sincronização quando houver Wi-Fi. O horário exibido pode continuar válido mesmo se o novo servidor não responder.
+- **RainMaker** — O painel consulta a conexão MQTT e o vínculo da conta separadamente. “Não confirmado” indica que o firmware ainda não confirmou o vínculo. O estado MQTT não comprova que a Alexa ou o aparelho receberam determinado comando.
+
+### Detalhes técnicos do painel
+
+Na compilação de referência com Arduino-ESP32 2.0.14, o binário com a página incorporada ocupa **1.916.688 bytes** dos **1.966.080 bytes** de cada partição de aplicação RainMaker. Restam 49.392 bytes. As imagens desta documentação ficam em [docs/painel](docs/painel) e não ocupam a flash do ESP32.
+
+| Componente | Funcionamento |
+| --- | --- |
+| [Ativação](Configuracao.h) | GPIO 0 em `INPUT_PULLUP`, ativo em nível baixo. Uma pressão contínua gera uma única ação. A liberação tem filtro de 40 ms. |
+| [Rede temporária](Painel.cpp) | O ESP32 mantém a interface de estação (STA) e abre um ponto de acesso (SoftAP) com WPA2, senha aleatória de 12 caracteres e limite de um cliente. A senha temporária fica na RAM. |
+| [Servidor HTTP](PainelHttp.cpp) | Usa `esp_http_server` na porta 80. O servidor verifica o endereço local, a sub-rede do cliente e o cabeçalho `Host`. A interface usa HTTP local sem TLS. Mantenha a senha de acesso em sigilo. |
+| [Página](Pagina.h) | HTML, CSS e JavaScript ficam no firmware. A interface dispensa bibliotecas externas no navegador e uma partição de arquivos. Consulta o estado a cada 1,8 s em repouso e a cada 600 ms durante captura, busca de redes ou teste de conexão. |
+| [Processamento](ESP32_433MHz_RF-Commands.ino) | Filas do FreeRTOS levam os pedidos da tarefa HTTP ao `loop()` e devolvem as respostas. O mesmo fluxo de captura atende painel e Serial. |
+| [Wi-Fi e persistência](Painel.cpp) | A busca é assíncrona e agrupa redes pelo SSID. O teste usa credenciais em RAM. Após obter IP na rede escolhida, o firmware salva a configuração na flash. O servidor NTP fica na chave `ntp` do namespace NVS `ventilador`, separada das teclas RF. |
+| [Integração com a nuvem](Nuvem.cpp) | O painel lê `esp_rmaker_is_mqtt_connected()` e `esp_rmaker_user_node_mapping_get_state()`. O cliente SNTP usa o servidor escolhido e `pool.ntp.org` como alternativa. |
+
+<details>
+<summary><strong>Rotas HTTP e ações da interface</strong></summary>
+
+`GET /` entrega a página. O navegador envia as demais operações por `POST /api`, com os cabeçalhos `Content-Type: application/json` e `X-Painel: 1`. O limite do corpo é de **512 bytes**. As respostas da aplicação usam JSON e o campo `erro` informa quando a operação foi recusada.
+
+| Campo `acao` | Parâmetros e resultado |
+| --- | --- |
+| `estado` | Retorna tempo restante em segundos, captura, mapa de teclas, rede, relógio, MQTT e vínculo. Cada elemento de `teclas` é uma máscara de 11 bits por controle. O bit 0 representa a tecla 1. |
+| `aprender` | Recebe `controle` de 1 a 3 e `tecla` de 1 a 11. Uma posição ocupada exige `confirmar` igual a `true`. |
+| `monitor` e `cancelar` | Iniciam o diagnóstico ou encerram uma captura aberta pela interface web. |
+| `buscar` | Inicia a busca. Ao consultar `estado`, envie a última versão recebida em `consulta` para obter `redes` somente quando houver uma nova lista. |
+| `wifi` | Recebe `ssid`, `senha` e `aberta`. Se o pareamento BLE estiver ativo, também exige `confirmar` igual a `true`. |
+| `ntp` | Recebe `host` de até 128 caracteres, sem porta ou caminho. O prefixo opcional `ntp://` é removido antes de salvar. |
+| `sair` | Encerra o servidor e a rede temporária após responder ao navegador. |
+
+</details>
+
 ## Visor OLED de 0,91″
 
 A configuração adotada é **SSD1306 I²C, 128 × 32 pixels**. Os quatro pinos indicam a interface I²C, mas o controlador e a resolução precisam corresponder ao modelo do visor. Um [exemplo de módulo compatível](https://www.waveshare.com/wiki/0.91inch_OLED_Module) aceita 3,3 V. Confira as marcações do seu módulo e faça as ligações com a placa desligada, seguindo os nomes dos pinos.
@@ -17,9 +87,19 @@ A configuração adotada é **SSD1306 I²C, 128 × 32 pixels**. Os quatro pinos 
 
 O visor usa **Adafruit SSD1306**, **Adafruit GFX Library** e **Adafruit BusIO**, disponíveis no Gerenciador de Bibliotecas. O código em [Visor.cpp](Visor.cpp) procura os endereços `0x3C` e `0x3D` na inicialização. Se nenhum responder, a placa mantém o controle por RF, pelo Monitor Serial e pelo RainMaker. Depois de conectar o visor, reinicie a placa.
 
-Em repouso, o OLED exibe **Aguardando Comando.** e a força do sinal Wi-Fi em dBm. O cabeçalho mostra até quatro barras também durante os comandos. A leitura é atualizada a cada segundo. Quanto mais próximo de zero o valor negativo, mais forte o sinal. Por exemplo, −55 dBm indica um sinal mais forte que −75 dBm. `WiFi -` indica ausência de conexão com a rede local. O indicador não mede o sinal RF de 433 MHz nem confirma a disponibilidade da Alexa.
+Em repouso, o OLED mostra a data e a hora local em formato de 24 horas, com atualização a cada segundo. O cabeçalho mantém até quatro barras de sinal Wi-Fi, inclusive durante os comandos. `WiFi -` indica que o ESP32 está desconectado da rede local.
 
-Cada resultado fica na tela por **5 segundos**. Um novo comando substitui o resultado anterior e reinicia a contagem. Atualizações do Wi-Fi não reiniciam esse prazo. O aprendizado mantém as instruções enquanto aguarda o botão. O monitor RX atualiza os dados a cada segundo até receber `cancelar`.
+```text
+RF 433 MHz    WiFi ▂▄▆
+ Aguardando Comando.
+ 29/12/2026 19:30:05
+```
+
+Ao obter um endereço IP, o ESP32 sincroniza o relógio em segundo plano via NTP com o servidor configurado no painel (padrão `br.pool.ntp.org`) e usa `pool.ntp.org` como alternativa. O cliente SNTP repete a consulta periodicamente. O fuso configurado em [Nuvem.cpp](Nuvem.cpp) é o de Salvador, UTC−3 (`FUSO_HORARIO = "BRT3"`).
+
+Antes da primeira sincronização, a linha do relógio indica `Aguardando WiFi...` ou `Sincronizando NTP...`. A recepção dos controles continua funcionando. Se o Wi-Fi cair após a sincronização, o relógio continua contando localmente e volta a consultar o NTP quando a conexão retorna.
+
+Cada resultado fica na tela por **5 segundos**. Um novo comando substitui o resultado anterior e reinicia a contagem. As atualizações do relógio e do Wi-Fi preservam esse prazo. O aprendizado mantém as instruções enquanto aguarda o botão. O monitor RX atualiza os dados a cada segundo até receber `cancelar`.
 
 Exemplo de envio pela nuvem para o segundo ventilador com a luz apagada e em modo ventilador:
 
@@ -33,7 +113,7 @@ Luz OFF  Vent 5
 - **TX RainMaker** e **TX Serial** identificam o envio de pulsos ao transmissor. **RX controle** indica uma tecla reconhecida do controle original. Os estados de luz e motor são estimativas.
 - **Aprendendo** indica qual tecla pressionar. Quando a gravação termina, o visor mostra o resultado e o número de pulsos.
 - `estado` exibe uma linha por ventilador. No OLED, ON e OFF indicam a luz, V indica ventilação e E indica exaustão. O número após V ou E indica a velocidade. `listar` resume quantas teclas foram gravadas. `monitor` mostra a contagem de bordas, os candidatos e o resultado da detecção. Use `cancelar` para encerrar o monitoramento.
-- O Monitor Serial mantém as mensagens completas, a lista detalhada, os tempos de pulsos, o QR Code e o link de pareamento. Nenhuma credencial é exibida no OLED.
+- O Monitor Serial mantém as mensagens completas, a lista detalhada, os tempos de pulsos, o QR Code e o link de pareamento. Durante a configuração, o OLED mostra apenas a senha temporária da rede RF433. Mantenha essa senha em sigilo.
 
 Para testar o visor sem acionar os ventiladores, envie `estado` no Monitor Serial. Se a tela estiver apagada, verifique a mensagem de inicialização a 115200 baud. Se aparecer `OLED ausente`, confira a alimentação e as ligações de SDA e SCL. Se houver endereço detectado e a imagem estiver incorreta, confira o modelo do controlador e a resolução.
 
@@ -42,7 +122,7 @@ Para testar o visor sem acionar os ventiladores, envie `estado` no Monitor Seria
 1. Abra [ESP32_433MHz_RF-Commands.ino](ESP32_433MHz_RF-Commands.ino) no Arduino IDE com o pacote Arduino-ESP32 **2.0.14**. Selecione **ESP32 Dev Module**, a porta da placa e **Ferramentas → Partition Scheme → RainMaker**. Use uma placa com pelo menos 4 MB de flash. Essa opção muda o mapa de partições e reserva espaço para as credenciais do RainMaker. Não conte com a preservação das gravações antigas.
 2. Grave o firmware e abra o Monitor Serial a **115200 baud**, com final de linha **Nova linha**. Em uma placa sem Wi-Fi configurado, o QR Code aparece no primeiro provisionamento. Envie `qr` para mostrá-lo novamente enquanto o Bluetooth estiver ativo. O código de pareamento muda a cada reinício. Mantenha o QR Code e o link exibido em sigilo.
 3. No celular, ative o Bluetooth e conecte-se à rede Wi-Fi de 2,4 GHz. No aplicativo ESP RainMaker Home, escolha o serviço público **ESP RainMaker Classic** se houver escolha de plataforma. Entre na sua conta, toque em **+**, escaneie o QR Code e informe a rede Wi-Fi. Consulte o [guia da Espressif para adicionar dispositivos](https://docs.rainmaker.espressif.com/docs/dev/phone-app/home-app/home-app-device-setup/).
-4. Cadastre as teclas com o Monitor Serial seguindo a tabela abaixo. Teste primeiro a tecla 11 e a tecla 1 de cada controle. Antes do primeiro teste da luz pelo aplicativo, envie `enviar 1 11` para deixar motor e luz do primeiro ventilador desligados. Repita com o número de cada ventilador. Esse comando realmente desliga o aparelho.
+4. Cadastre as teclas pelo [painel de configuração](#painel-de-configuração) ou pelo Monitor Serial seguindo a tabela abaixo. Teste primeiro a tecla 11 e a tecla 1 de cada controle. Antes do primeiro teste da luz pelo aplicativo, envie `enviar 1 11` para deixar motor e luz do primeiro ventilador desligados. Repita com o número de cada ventilador. Esse comando realmente desliga o aparelho.
 5. Confira o funcionamento no RainMaker. Para vincular, no aplicativo Alexa abra **Skills e jogos**, procure **ESP RainMaker**, ative a skill, entre com a mesma conta e faça a descoberta. Também é possível usar **Settings → Voice Services → Amazon Alexa** no RainMaker, se disponível. Consulte o [guia de integração da Espressif](https://docs.rainmaker.espressif.com/docs/dev/firmware/fw_usage_guides/voice-assistant-usage/).
 
 O ESP32 publica três grupos com nomes numéricos. Cada um tem um ventilador, uma luz e um interruptor momentâneo chamado **Geral**. Por exemplo, “Alexa, ligue a Luz 2” solicita a luz do segundo ventilador. Para uma frase natural como “Alexa, desligar tudo no quarto”, crie uma rotina que **ligue** o interruptor Geral correspondente. Ele envia OFF ALL uma vez e volta a desligado. A disponibilidade dos controles de velocidade e direção por voz depende da skill e do idioma. Teste essas funções também no aplicativo.
@@ -230,7 +310,7 @@ Com o Arduino CLI no PATH, execute na pasta do projeto.
 arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=rainmaker --build-path .\build-verificacao .
 ```
 
-Para testar a captura com a amostra real e sinais sintéticos, execute os comandos abaixo no Developer PowerShell do Visual Studio após a compilação acima.
+Para testar a captura com a amostra real e sinais sintéticos, a pressão prolongada do BOOT e a validação do endereço NTP, execute os comandos abaixo no Developer PowerShell do Visual Studio após a compilação acima.
 
 ```powershell
 cl /nologo /W4 /EHsc /std:c++14 /Fo:build-verificacao\captura.obj /Fe:build-verificacao\captura.exe testes\captura.cpp
