@@ -1,6 +1,8 @@
 # Três ventiladores de teto com ESP32, RF de 433 MHz, RainMaker e Alexa
 
-O ESP32 Dev Module aprende os tempos dos pulsos recebidos pelo módulo RX e os reproduz pelo módulo TX. O firmware guarda **3 controles com 11 teclas cada**, totalizando 33 comandos independentes na memória não volátil.
+O projeto usa um **ESP32 DevKit de 30 pinos**. O ESP32 aprende os tempos dos pulsos recebidos pelo módulo RX e os reproduz pelo módulo TX. O firmware guarda **3 controles com 11 teclas cada**, totalizando 33 comandos independentes na memória não volátil.
+
+[Componentes](#componentes-da-montagem) · [Esquema na protoboard](#montagem-na-protoboard) · [Painel web](#painel-de-configuração) · [Visor OLED](#visor-oled-de-091) · [RainMaker e Alexa](#instalação-e-vínculo-com-a-alexa)
 
 O firmware foi desenvolvido para controles de **código fixo, com modulação ASK/OOK**, que repetem o comando ao segurar o botão. O aprendizado e a retransmissão da luz funcionaram em um ventilador com a versão inicial. A integração com RainMaker e Alexa ainda precisa ser validada nos aparelhos.
 
@@ -198,6 +200,57 @@ Os nomes no OLED e no Monitor Serial ficam em [Controles.h](Controles.h). Os com
 As formas curtas `aprender T`, `enviar T` e `ver T` sempre usam o controle 1, mesmo após `listar 2` ou `listar 3`. Se houver gravações antigas, confirme que correspondem à numeração da tabela antes de usar o aplicativo.
 
 Se a luz já estava na posição 1, confira `listar 1` e teste `enviar 1 1` antes de cadastrar as outras luzes. Cada posição precisa ser aprendida com o controle correspondente. Por exemplo, para cadastrar a última tecla do terceiro ventilador, envie `aprender 3 11` e pressione o botão no controle 3.
+
+## Componentes da montagem
+
+![ESP32 DevKit de 30 pinos com seis conexões destacadas, receptor RF de quatro pinos, transmissor FS1000A e OLED I²C de 0,91 polegada](docs/hardware/componentes.png)
+
+[Abrir a ilustração vetorial dos componentes](docs/hardware/componentes.svg)
+
+A placa do projeto tem **15 pinos de cada lado**. A ilustração usa como referência a [pinagem do DOIT ESP32 DevKit V1 publicada pela CIRCUITSTATE](https://www.circuitstate.com/wp-content/uploads/2022/12/ESP32-DevKit-V1-Pinout-r0.1-CIRCUITSTATE-Electronics.pdf), com a porta USB à esquerda. Na Arduino IDE, a seleção continua sendo **ESP32 Dev Module**. Confira as inscrições da sua placa. Por exemplo, `D27` corresponde ao GPIO 27.
+
+| Peça | Como identificar |
+| --- | --- |
+| ESP32 DevKit de 30 pinos | Duas fileiras de 15 pinos, porta USB e botões EN e BOOT. |
+| Receptor RF 433 MHz | Placa de quatro pinos alimentada em 5 V. O desenho mostra um [exemplo com as duas saídas DATA interligadas](https://blog.eletrogate.com/guia-basico-dos-modulos-tx-rx-rf-433mhz/). O modelo exato do RX precisa ser confirmado. |
+| Transmissor RF 433 MHz | [FS1000A](https://powershell.one/doneland_test/components/data/datatransmission/wireless/shortrangedevice/am/ask/ookgeneric/sender/fs1000a/) com três pinos, DATA, VCC e GND. |
+| Display OLED de 0,91″ | [Exemplo de SSD1306 I²C de 128 × 32 pixels](https://www.waveshare.com/wiki/0.91inch_OLED_Module) com GND, VCC, SCL e SDA e alimentação compatível com 3,3 V. |
+
+## Montagem na protoboard
+
+Separe uma protoboard de 400 pontos, jumpers, uma fonte regulada de 5 V para o rádio e um cabo USB para a placa. Os módulos ficam ao lado da protoboard e se conectam por jumpers. Assim, todas as fileiras permanecem acessíveis. Monte com o cabo USB e a fonte desconectados.
+
+> **Confira os níveis lógicos antes de ligar.** O esquema supõe que o DATA do RX fornece pulsos de 0 a 5 V e que o TX aceita sinal de 3,3 V. A indicação de 5 V em VCC informa a alimentação do módulo. Confira o nível de DATA separadamente. [Veja como adaptar as ligações](#ligações-dos-módulos-rf-mkf) se o seu kit for diferente.
+
+![Protoboard com o ESP32 DevKit de 30 pinos, RX no GPIO 27 por divisor resistivo, TX no GPIO 26 e OLED nos GPIOs 21 e 22](docs/hardware/protoboard.png)
+
+[Ampliar o esquema em PNG](docs/hardware/protoboard.png) · [Abrir o esquema vetorial em SVG](docs/hardware/protoboard.svg)
+
+### Alimentação e terra
+
+1. Ligue o positivo da fonte regulada de 5 V ao trilho **+ superior** (vermelho) e o negativo ao trilho **− superior**. Ligue VCC e GND dos dois módulos RF a esses trilhos.
+2. Una os dois trilhos **−** com o jumper preto à esquerda e ligue o GND do ESP32 ao trilho **− inferior**. Confira a continuidade de cada trilho com a alimentação desligada. Se houver uma interrupção no meio, interligue os dois segmentos do mesmo trilho.
+3. Ligue o pino **3V3** do ESP32 ao trilho **+ inferior** (laranja no desenho). Use esse trilho para o VCC do OLED e o trilho **− inferior** para o GND do OLED. **Mantenha os dois trilhos positivos separados**, mesmo que ambos sejam vermelhos na sua protoboard.
+4. O ESP32 recebe alimentação pela USB. Deixe **VIN** livre nesta montagem. Conecte as fontes somente depois de conferir os sinais abaixo.
+
+### Posição dos fios e resistores
+
+Na orientação do desenho, cada coluna numerada tem dois grupos independentes de cinco furos. **A–E** ficam interligados acima da canaleta e **F–J** ficam interligados abaixo dela. Um fio que passa sobre um trilho só faz contato onde há um terminal marcado.
+
+| Ligação | De | Para |
+| --- | --- | --- |
+| Saída do RX | Um DATA confirmado do receptor | A6. Deixe o outro DATA livre. |
+| R1 de 2,2 kΩ | D6 | G6, atravessando a canaleta |
+| R2 de 3,3 kΩ | H6 | H11 |
+| Terra do divisor | J11 | Trilho − inferior |
+| Entrada do ESP32 | J6, junção de R1 e R2 | D27 (GPIO 27) |
+| Saída do ESP32 | D26 (GPIO 26) | J19 |
+| Ponte do TX | F19 | E19, atravessando a canaleta |
+| Entrada do TX | A19 | DATA do FS1000A |
+| Relógio I²C | D22 (GPIO 22) | SCL do OLED |
+| Dados I²C | D21 (GPIO 21) | SDA do OLED |
+
+Com o nível alto de DATA em 5 V, a tensão prevista em J6 é `5 × 3,3 / (2,2 + 3,3) = 3,0 V`. **Se a saída do RX já for de 3,3 V**, omita os dois resistores e o jumper de J11. Ligue DATA diretamente ao GPIO 27, sem passar por A6.
 
 ## Ligações dos módulos RF MKF
 
